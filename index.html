@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NASCAR Race Predictor — Win / Top-5 / Top-10 %</title>
+<style>
+  :root{
+    --bg:#f4f6f9; --panel:#ffffff; --panel2:#eef1f6; --line:#d5dbe2;
+    --text:#1b2430; --muted:#5b6776; --accent:#ed6b06; --accent2:#0a66c2;
+    --good:#1a7f37; --bad:#cf222e; --warn:#9a6700;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}
+  header{padding:18px 22px;border-bottom:1px solid var(--line);background:var(--panel)}
+  h1{margin:0;font-size:19px;letter-spacing:.3px}
+  .sub{color:var(--muted);font-size:12.5px;margin-top:4px}
+  .controls{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;padding:16px 22px;
+    background:var(--panel);border-bottom:1px solid var(--line)}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:7px;padding:7px 9px;font-size:13px}
+  input[type=number]{width:92px}
+  button{background:var(--accent);color:#3a2400;border:none;border-radius:7px;
+    padding:9px 18px;font-weight:600;font-size:13px;cursor:pointer}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  button.ghost{background:transparent;color:var(--accent2);border:1px solid var(--accent2)}
+  button.small{padding:5px 11px;font-size:12px}
+  #status{padding:10px 22px;color:var(--muted);font-size:12.5px;min-height:20px}
+  .bar{height:5px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:0 22px}
+  .bar > div{height:100%;width:0;background:var(--accent);transition:width .12s}
+  .wrap{padding:0 22px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:14px 0 36px}
+  th,td{padding:8px 9px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.4px;
+    cursor:pointer;user-select:none}
+  tr:hover td{background:#f0f3f7}
+  .num{text-align:right}
+  .pct{font-weight:700}
+  .win{color:var(--accent)}
+  .barcell{position:relative;min-width:120px}
+  .barcell .fill{position:absolute;left:0;top:0;bottom:0;background:rgba(78,161,255,.18);border-radius:3px}
+  .barcell span{position:relative}
+  .edit input{width:100%}
+  .edit input.rname{text-align:left}
+  .edit input.rnum{text-align:right;width:72px}
+  td.del{cursor:pointer;color:var(--bad);text-align:center;font-weight:700}
+  details{margin:14px 0;background:var(--panel);border:1px solid var(--line);border-radius:9px}
+  summary{padding:12px 16px;cursor:pointer;font-weight:600;color:var(--accent2)}
+  .doc{padding:0 18px 16px;color:#3d444d;font-size:13px}
+  .doc code{background:var(--panel2);padding:1px 5px;border-radius:4px}
+  .doc li{margin:5px 0}
+  .section-h{display:flex;align-items:center;justify-content:space-between;margin:18px 0 6px}
+  .section-h h2{font-size:14px;margin:0;letter-spacing:.3px}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap}
+  .pill{font-size:10px;padding:2px 6px;border-radius:4px;background:var(--panel2);
+    color:var(--muted);border:1px solid var(--line)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🏁 NASCAR Race Predictor</h1>
+  <div class="sub">Monte-Carlo finish-position model. Estimates each driver's chance to <b>Win</b>, finish <b>Top&nbsp;5</b>, and finish <b>Top&nbsp;10</b> from a power rating + starting position, with track-specific randomness.</div>
+</header>
+
+<div class="controls">
+  <div class="field">
+    <label>Track</label>
+    <select id="track" style="min-width:260px"></select>
+  </div>
+  <div class="field"><label>Randomness (1–10)</label><input type="number" id="chaos" value="4" min="1" max="10" step="1"></div>
+  <div class="field"><label>Rating wt %</label><input type="number" id="wrating" value="55" min="0" max="100" step="5"></div>
+  <div class="field"><label>Start wt %</label><input type="number" id="wstart" value="20" min="0" max="100" step="5"></div>
+  <div class="field"><label>Track wt %</label><input type="number" id="wtrack" value="25" min="0" max="100" step="5"></div>
+  <div class="field"><label>Simulations</label><input type="number" id="sims" value="20000" min="2000" max="200000" step="1000"></div>
+  <div class="field"><label>&nbsp;</label><button id="run">Run prediction</button></div>
+  <div class="field"><label>&nbsp;</label><span class="pill" id="fieldct">0 drivers</span></div>
+</div>
+
+<div class="bar"><div id="prog"></div></div>
+<div id="status">Edit the driver list below (rating 0–100 = car + driver speed; start = qualifying position), then click <b>Run prediction</b>.</div>
+
+<div class="wrap">
+
+  <details>
+    <summary>How the percentages are calculated</summary>
+    <div class="doc">
+      <p>Each driver gets a <b>power index</b> (0–100), then the field is raced thousands of times to count how often each driver lands in each finishing slot.</p>
+      <ol>
+        <li><b>Power index</b> blends three editable inputs: a <code>Rating</code> (overall car + driver speed), the driver's <code>Start</code> (qualifying position), and their <code>Trk fin</code> (average finishing position in past races at the <i>selected track</i>). Start and track history are each converted to a 0–100 score (better = higher; pole / 1st = 100). Default blend is <code>55% rating / 20% start / 25% track</code> — adjust with the weight controls. Any input left blank is dropped and its weight is shared across the others, so missing data never drags a driver down.</li>
+        <li><b>Track history</b> is entered per track and saved in your browser, so you fill it once per venue. Pick the track up top, then type each driver's recent average finish there (lower is better; e.g. a value of 3 = typically finishes 3rd). Pull these from a stats source like Racing Reference — the tool ships them blank because there's no public feed for it.</li>
+        <li><b>Live ESPN sync</b> (auto-runs on load, or use the buttons): <code>⟳ ESPN ratings</code> pulls the current season points standings and sets each driver's <code>Rating</code> = their championship points ÷ the points leader's total × 100. <code>⟳ ESPN lineup</code> pulls the current race's qualifying order and fills the <code>Start</code> column — it only works once qualifying results are posted (≈1 day before the race), and it auto-selects the matching track.</li>
+        <li><b>Rating from career stats:</b> in the "Career stats" panel you can enter each driver's career totals (races, wins, top-5s, top-10s, average finish) from their nascar.com profile. <code>Rating from career stats</code> then rebuilds the Rating column: every metric is normalized across the field to a 0–100 scale (average finish inverted, since lower is better) and blended <code>50% avg finish / 20% top-10 rate / 20% top-5 rate / 10% win rate</code>. This is an alternative to the ESPN points rating — use whichever you trust more, or hand-tune afterward.</li>
+        <li><b>Finishing-order model (Plackett–Luce):</b> for each simulated race, every driver's score = <code>power / spread + Gumbel noise</code>. Sorting those scores produces one full, realistic running order. Adding independent Gumbel noise and sorting is the standard way to sample rank orderings where stronger entrants are more likely — but not certain — to finish ahead.</li>
+        <li><b>Track randomness (<code>spread</code>):</b> superspeedways produce far more upsets (the "big one", drafting) than intermediates, so the track preset and the Randomness slider widen the noise relative to the skill gaps. More randomness flattens the favorites toward the field.</li>
+        <li><b>Monte Carlo:</b> the race is simulated 20,000 times (configurable). <code>Win% = </code> share of sims finished 1st; <code>Top&nbsp;5% / Top&nbsp;10% =</code> share finished in the top 5 / 10. <code>Proj. finish</code> is the average finishing position.</li>
+      </ol>
+      <p>Because every percentage comes from the same simulations, the numbers are internally consistent: each driver's Win ≤ Top&nbsp;5 ≤ Top&nbsp;10, the Win column sums to ~100%, Top&nbsp;5 to ~500%, and Top&nbsp;10 to ~1000%.</p>
+      <p style="color:var(--warn)">This is a transparent statistical model driven entirely by the ratings you enter — it has no live data feed and no knowledge of crashes, penalties, weather, or pit strategy. Garbage-in, garbage-out: the output is only as good as your ratings. Not betting advice.</p>
+    </div>
+  </details>
+
+  <div class="section-h">
+    <h2>Drivers <span class="pill" id="trkNote"></span></h2>
+    <div class="btnrow">
+      <button class="small" id="syncRatings">⟳ ESPN ratings</button>
+      <button class="small" id="syncLineup">⟳ ESPN lineup</button>
+      <button class="ghost small" id="add">+ Add driver</button>
+      <button class="ghost small" id="reset">Reset roster</button>
+      <button class="ghost small" id="ratingStart">Set start = rating order</button>
+      <button class="ghost small" id="clearTrk">Clear track history</button>
+    </div>
+  </div>
+
+  <table id="edit">
+    <thead><tr>
+      <th style="width:40px">#</th>
+      <th>Driver</th>
+      <th class="num" style="width:90px">Rating</th>
+      <th class="num" style="width:80px">Start</th>
+      <th class="num" style="width:90px">Trk fin</th>
+      <th style="width:30px"></th>
+    </tr></thead>
+    <tbody id="erows"></tbody>
+  </table>
+
+  <details id="careerWrap" style="margin-top:4px">
+    <summary>Career stats → rating (enter from nascar.com driver profiles)</summary>
+    <div class="doc" style="padding-top:10px">
+      <p>Type each driver's career totals from their nascar.com profile, then click <b>Rating from career stats</b> to rebuild the Rating column. <b>Average finish</b> is weighted highest, with win / top-5 / top-10 rates refining it; any blank field is ignored, and drivers with no stats keep their existing rating. Saved in your browser.</p>
+      <div class="btnrow" style="margin-bottom:10px">
+        <button class="small" id="ratingFromCareer">Rating from career stats</button>
+        <button class="ghost small" id="clearCareer">Clear career stats</button>
+      </div>
+      <table>
+        <thead><tr>
+          <th>Driver</th>
+          <th class="num" style="width:80px">Races</th>
+          <th class="num" style="width:80px">Wins</th>
+          <th class="num" style="width:80px">Top 5</th>
+          <th class="num" style="width:80px">Top 10</th>
+          <th class="num" style="width:90px">Avg Fin</th>
+        </tr></thead>
+        <tbody id="crows"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <div class="section-h"><h2>Predicted outcomes</h2></div>
+  <table id="out">
+    <thead><tr>
+      <th data-k="start" class="num">St</th>
+      <th data-k="name">Driver</th>
+      <th data-k="power" class="num">Power</th>
+      <th data-k="win" class="num">Win %</th>
+      <th data-k="t5" class="num">Top 5 %</th>
+      <th data-k="t10" class="num">Top 10 %</th>
+      <th data-k="avg" class="num">Proj. finish</th>
+    </tr></thead>
+    <tbody id="orows"></tbody>
+  </table>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// ---- Default Cup Series roster (rating ≈ recent speed/equipment tier, editable) ----
+const DEFAULT_ROSTER = [
+  ["Kyle Larson",95],["William Byron",93],["Christopher Bell",92],["Denny Hamlin",91],
+  ["Tyler Reddick",90],["Ryan Blaney",90],["Chase Elliott",89],["Joey Logano",86],
+  ["Ross Chastain",85],["Chase Briscoe",84],["Kyle Busch",83],["Brad Keselowski",83],
+  ["Bubba Wallace",82],["Chris Buescher",82],["Alex Bowman",81],["Carson Hocevar",80],
+  ["Ty Gibbs",79],["Austin Cindric",78],["Daniel Suarez",78],["Josh Berry",77],
+  ["AJ Allmendinger",76],["Erik Jones",75],["Austin Dillon",74],["Michael McDowell",74],
+  ["Ryan Preece",72],["John Hunter Nemechek",71],["Noah Gragson",71],["Todd Gilliland",70],
+  ["Justin Haley",68],["Zane Smith",67],["Cole Custer",66],["Riley Herbst",64],
+  ["Shane van Gisbergen",73],["Ty Dillon",62],["Cody Ware",55],["Justin Allgaier",63]
+];
+
+const TRACK_SPREAD = { intermediate:9, short:11, road:12, superspeedway:18 };
+
+// ---- Full NASCAR Cup Series circuit (type drives the chaos/spread model) ----
+const TRACKS = [
+  {name:"Daytona International Speedway", type:"superspeedway"},
+  {name:"Talladega Superspeedway", type:"superspeedway"},
+  {name:"Atlanta Motor Speedway", type:"superspeedway"},
+  {name:"Las Vegas Motor Speedway", type:"intermediate"},
+  {name:"Kansas Speedway", type:"intermediate"},
+  {name:"Charlotte Motor Speedway", type:"intermediate"},
+  {name:"Texas Motor Speedway", type:"intermediate"},
+  {name:"Homestead-Miami Speedway", type:"intermediate"},
+  {name:"Nashville Superspeedway", type:"intermediate"},
+  {name:"Darlington Raceway", type:"intermediate"},
+  {name:"World Wide Technology Raceway (Gateway)", type:"intermediate"},
+  {name:"Michigan International Speedway", type:"intermediate"},
+  {name:"Pocono Raceway", type:"intermediate"},
+  {name:"Indianapolis Motor Speedway", type:"intermediate"},
+  {name:"Dover Motor Speedway", type:"intermediate"},
+  {name:"Bristol Motor Speedway", type:"short"},
+  {name:"Martinsville Speedway", type:"short"},
+  {name:"Richmond Raceway", type:"short"},
+  {name:"Phoenix Raceway", type:"short"},
+  {name:"New Hampshire Motor Speedway", type:"short"},
+  {name:"Iowa Speedway", type:"short"},
+  {name:"North Wilkesboro Speedway", type:"short"},
+  {name:"Circuit of the Americas (COTA)", type:"road"},
+  {name:"Watkins Glen International", type:"road"},
+  {name:"Sonoma Raceway", type:"road"},
+  {name:"Chicago Street Course", type:"road"},
+  {name:"Charlotte Motor Speedway Roval", type:"road"},
+  {name:"Autódromo Hermanos Rodríguez (Mexico City)", type:"road"},
+];
+const TRACK_GROUPS = { superspeedway:"Superspeedways", intermediate:"Intermediate / speedway", short:"Short tracks", road:"Road courses" };
+function trackType(name){ const t=TRACKS.find(x=>x.name===name); return t?t.type:"intermediate"; }
+
+function populateTracks(){
+  const sel=$("track"); sel.innerHTML="";
+  for(const ty of ["superspeedway","intermediate","short","road"]){
+    const og=document.createElement("optgroup"); og.label=TRACK_GROUPS[ty];
+    TRACKS.filter(t=>t.type===ty).forEach(t=>{
+      const o=document.createElement("option"); o.value=t.name; o.textContent=t.name; og.appendChild(o);
+    });
+    sel.appendChild(og);
+  }
+}
+
+// ---- per-track driver history (avg finish), persisted in the browser ----
+let trackData = {}; // { trackName: { driverName: avgFinish } }
+function loadTrackData(){ try{ trackData=JSON.parse(localStorage.getItem('nascarTrackData')||'{}'); }catch(e){ trackData={}; } }
+function saveTrackData(){ try{ localStorage.setItem('nascarTrackData', JSON.stringify(trackData)); }catch(e){} }
+function currentTrack(){ return $("track").value; }
+function getTrackFin(name){ const t=trackData[currentTrack()]; const v=t&&t[name]; return (v==null||!isFinite(v))?'':v; }
+function setTrackFin(name,val){
+  const tk=currentTrack();
+  if(!trackData[tk]) trackData[tk]={};
+  if(val===''||val==null||isNaN(val)) delete trackData[tk][name]; else trackData[tk][name]=val;
+  saveTrackData();
+}
+function updateTrackHeader(){ const el=$("trkNote"); if(el) el.textContent="avg finish @ "+currentTrack()+" — blank uses rating"; }
+
+// ---- career stats per driver (from nascar.com profiles), persisted ----
+let careerData = {}; // { driverName: {races,wins,top5,top10,avg} }
+function loadCareer(){ try{ careerData=JSON.parse(localStorage.getItem('nascarCareer')||'{}'); }catch(e){ careerData={}; } }
+function saveCareer(){ try{ localStorage.setItem('nascarCareer', JSON.stringify(careerData)); }catch(e){} }
+function setCareer(name,field,val){
+  if(!careerData[name]) careerData[name]={};
+  if(val===''||val==null||isNaN(val)) delete careerData[name][field]; else careerData[name][field]=val;
+  if(Object.keys(careerData[name]).length===0) delete careerData[name];
+  saveCareer();
+}
+
+let roster = []; // {name, rating, start}
+let results = [];
+
+function loadDefault(){
+  roster = DEFAULT_ROSTER.map(([name,rating])=>({name, rating, start:null}));
+  renderEdit();
+}
+
+function renderEdit(){
+  const tb=$("erows"); tb.innerHTML="";
+  roster.forEach((d,i)=>{
+    const tr=document.createElement("tr"); tr.className="edit";
+    tr.innerHTML=`
+      <td class="num">${i+1}</td>
+      <td><input class="rname" value="${d.name.replace(/"/g,'&quot;')}"></td>
+      <td class="num"><input class="rnum rt" type="number" min="0" max="100" step="1" value="${d.rating}"></td>
+      <td class="num"><input class="rnum st" type="number" min="1" step="1" value="${d.start==null?'':d.start}"></td>
+      <td class="num"><input class="rnum tf" type="number" min="1" max="40" step="0.1" placeholder="—" value="${getTrackFin(d.name)}"></td>
+      <td class="del" title="remove">×</td>`;
+    const nm=tr.querySelector('.rname'), rt=tr.querySelector('.rt'), st=tr.querySelector('.st'), tf=tr.querySelector('.tf');
+    nm.addEventListener("input",()=>d.name=nm.value);
+    rt.addEventListener("input",()=>d.rating=parseFloat(rt.value));
+    st.addEventListener("input",()=>d.start = st.value===''?null:parseInt(st.value));
+    tf.addEventListener("input",()=>setTrackFin(d.name, tf.value===''?'':parseFloat(tf.value)));
+    tr.querySelector(".del").addEventListener("click",()=>{ roster.splice(i,1); renderEdit(); });
+    tb.appendChild(tr);
+  });
+  $("fieldct").textContent = roster.length+" drivers";
+  updateTrackHeader();
+  renderCareer();
+}
+
+function renderCareer(){
+  const tb=$("crows"); if(!tb) return; tb.innerHTML="";
+  const fields=[["races",1],["wins",1],["top5",1],["top10",1],["avg",0.1]];
+  roster.forEach(d=>{
+    const s=careerData[d.name]||{};
+    const tr=document.createElement("tr"); tr.className="edit";
+    tr.innerHTML=`<td>${d.name}</td>`+fields.map(([f,st])=>
+      `<td class="num"><input class="rnum" data-f="${f}" type="number" min="0" step="${st}" placeholder="—" value="${s[f]??''}"></td>`).join("");
+    tr.querySelectorAll("input").forEach(inp=>{
+      inp.addEventListener("input",()=>setCareer(d.name, inp.dataset.f, inp.value===''?'':parseFloat(inp.value)));
+    });
+    tb.appendChild(tr);
+  });
+}
+
+// Build the Rating column from career stats: field-normalize each metric (0–100),
+// invert average finish (lower = better), then blend with avg finish weighted highest.
+function ratingFromCareer(){
+  const num=v=>{ if(v==null||v==='')return null; const x=parseFloat(v); return isFinite(x)?x:null; };
+  const list=roster.map(d=>{
+    const s=careerData[d.name]||{};
+    const races=num(s.races), wins=num(s.wins), t5=num(s.top5), t10=num(s.top10), avg=num(s.avg);
+    return { d, avg,
+      winR: races>0&&wins!=null ? wins/races : null,
+      t5R:  races>0&&t5!=null   ? t5/races   : null,
+      t10R: races>0&&t10!=null  ? t10/races  : null };
+  });
+  const normer=(vals,invert)=>{ const p=vals.filter(v=>v!=null&&isFinite(v)); if(!p.length) return null;
+    const mn=Math.min(...p), mx=Math.max(...p);
+    return v=>{ if(v==null||!isFinite(v))return null; if(mx===mn)return 50; const t=(v-mn)/(mx-mn)*100; return invert?100-t:t; }; };
+  const avgN=normer(list.map(x=>x.avg),true), winN=normer(list.map(x=>x.winR),false),
+        t5N=normer(list.map(x=>x.t5R),false), t10N=normer(list.map(x=>x.t10R),false);
+  const W={avg:0.50,t10:0.20,t5:0.20,win:0.10};
+  let changed=0;
+  list.forEach(x=>{
+    let sum=0,wsum=0; const add=(s,w)=>{ if(s!=null){sum+=s*w;wsum+=w;} };
+    add(avgN&&avgN(x.avg),W.avg); add(t10N&&t10N(x.t10R),W.t10);
+    add(t5N&&t5N(x.t5R),W.t5);    add(winN&&winN(x.winR),W.win);
+    if(wsum>0){ x.d.rating=clamp(Math.round(sum/wsum),15,100); changed++; }
+  });
+  renderEdit();
+  setStatus(changed ? `Set ratings for ${changed} driver(s) from career stats — average finish weighted highest.`
+                    : `No career stats entered yet. Open the "Career stats" panel and fill in some numbers first.`);
+}
+
+// power index 0..100 from rating + start + track history; missing inputs drop out
+// and their weight is shared across whatever's present (so blanks never penalize).
+function computePower(d, N, w, trackName){
+  const rating = isFinite(d.rating) ? d.rating : 0;
+  let sum = rating * w.wR, wsum = w.wR;
+  if(d.start!=null && isFinite(d.start) && w.wS>0){
+    sum += clamp((N + 1 - d.start) / N * 100, 0, 100) * w.wS; wsum += w.wS;
+  }
+  const tf = trackData[trackName] && trackData[trackName][d.name];
+  if(tf!=null && isFinite(tf) && w.wT>0){
+    sum += clamp((41 - tf) / 40 * 100, 0, 100) * w.wT; wsum += w.wT; // normalized to a 40-car field
+  }
+  return wsum>0 ? sum/wsum : rating;
+}
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+
+// ---------------- ESPN live data ----------------
+const ESPN_SCORE = 'https://site.api.espn.com/apis/site/v2/sports/racing/nascar-premier/scoreboard';
+const ESPN_CORE  = 'https://sports.core.api.espn.com/v2/sports/racing/leagues/nascar-premier';
+const norm = s => (s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z]/g,'');
+async function fetchJSON(u){ const r=await fetch(u.replace(/^http:/,'https:')); if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }
+async function pool(items, worker, n){
+  const res=[]; let i=0;
+  async function next(){ while(i<items.length){ const idx=i++; try{ res[idx]=await worker(items[idx]); }catch(e){ res[idx]=null; } } }
+  await Promise.all(Array.from({length:Math.min(n,items.length)}, next));
+  return res;
+}
+
+// ESPN season points standings -> rating (% of points leader)
+async function syncRatings(){
+  $("syncRatings").disabled=true; setStatus("Loading ESPN points standings…");
+  try{
+    const season=new Date().getFullYear();
+    const idx=await fetchJSON(`${ESPN_CORE}/seasons/${season}/types/2/standings/0`);
+    const entries=idx.standings||[];
+    if(!entries.length) throw new Error("no standings for "+season);
+    const data=await pool(entries, async(e)=>{
+      const stats=(e.records&&e.records[0]&&e.records[0].stats)||e.stats||[];
+      const get=n=>{ const s=stats.find(x=>x.name===n); return s?s.value:null; };
+      if(!e.athlete||!e.athlete.$ref) return null;
+      const a=await fetchJSON(e.athlete.$ref);
+      return { name:a.displayName, pts:get('championshipPts')||0, rank:get('rank')||999 };
+    }, 8);
+    const valid=data.filter(d=>d&&d.name).sort((a,b)=>a.rank-b.rank);
+    if(!valid.length) throw new Error("no driver names resolved");
+    const maxPts=Math.max(...valid.map(d=>d.pts),1);
+    const oldStarts={}; roster.forEach(d=>{ if(d.start!=null) oldStarts[norm(d.name)]=d.start; });
+    roster=valid.map(d=>({ name:d.name, rating:clamp(Math.round(100*d.pts/maxPts),10,100), start:oldStarts[norm(d.name)]??null }));
+    renderEdit();
+    setStatus(`Loaded ${roster.length} drivers from ESPN ${season} points standings. Rating = driver points ÷ leader's points × 100.`);
+    return true;
+  }catch(e){ setStatus("Couldn't load ESPN standings ("+e.message+"). Keeping current ratings."); return false; }
+  finally{ $("syncRatings").disabled=false; }
+}
+
+// Does an ESPN event name (e.g. "NASCAR Cup Series at Michigan") refer to this track?
+const TRACK_STOP=new Set(['nascar','cup','series','at','the','of','and','motor','speedway','international','raceway','superspeedway','circuit','street','course','park','all','star','race']);
+function eventTrackMatch(evName, trackName){
+  const en=norm(evName);
+  return trackName.split(/[^A-Za-z]+/).filter(w=>w.length>=4 && !TRACK_STOP.has(w.toLowerCase()))
+    .some(w=>en.includes(norm(w)));
+}
+
+// ESPN scoreboard -> starting lineup for the SELECTED track's race (after qualifying),
+// falling back to the next upcoming race if the selected track isn't on the near schedule.
+async function syncLineup(){
+  $("syncLineup").disabled=true; setStatus("Loading starting lineup from ESPN…");
+  try{
+    const ymd=d=>''+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+    const now=new Date();
+    const sb=await fetchJSON(`${ESPN_SCORE}?dates=${ymd(new Date(now-2*864e5))}-${ymd(new Date(+now+45*864e5))}`);
+    const events=(sb.events||[]).map(e=>({name:e.name, date:new Date(e.date), comp:e.competitions&&e.competitions[0]})).filter(e=>e.comp);
+    if(!events.length){ setStatus("ESPN returned no races in the current window."); return false; }
+
+    const selTrack=currentTrack();
+    let target=events.find(e=>eventTrackMatch(e.name, selTrack)); // prefer the track you've selected
+    let autoPicked=false;
+    if(!target){
+      const upcoming=events.filter(e=>e.date>=new Date(+now-12*36e5)).sort((a,b)=>a.date-b.date);
+      target=upcoming[0]||events[events.length-1]; autoPicked=true;
+    }
+    const cs=(target.comp.competitors)||[];
+    const statusName=target.comp.status&&target.comp.status.type&&target.comp.status.type.name||'';
+    const when=target.date.toLocaleDateString();
+    if(autoPicked){ const m=TRACKS.find(t=>eventTrackMatch(target.name,t.name)); if(m){ $("track").value=m.name; updateTrackHeader(); } }
+
+    if(!cs.length){
+      setStatus(`No starting lineup posted yet for "${target.name}" (${when}). Qualifying order usually appears ~1 day before the green flag — press this again then.`);
+      return false;
+    }
+    const lineup={}; cs.forEach(c=>{ const n=c.athlete&&c.athlete.displayName; if(n&&c.order!=null) lineup[norm(n)]=c.order; });
+    let matched=0;
+    roster.forEach(d=>{ const o=lineup[norm(d.name)]; if(o!=null){ d.start=o; matched++; } });
+    cs.forEach(c=>{ const n=c.athlete&&c.athlete.displayName;
+      if(n && c.order!=null && !roster.some(d=>norm(d.name)===norm(n))) roster.push({name:n, rating:55, start:c.order}); });
+    renderEdit();
+    const label = statusName.includes('FINAL') ? 'finishing order (this race is already final)' : 'starting order';
+    setStatus(`Loaded ${label} for ${matched} drivers from "${target.name}" (${when}, ${cs.length}-car field).`);
+    return true;
+  }catch(e){ setStatus("Couldn't load ESPN lineup ("+e.message+")."); return false; }
+  finally{ $("syncLineup").disabled=false; }
+}
+
+async function autoSync(){
+  if(navigator.onLine===false) return;
+  const ok=await syncRatings();
+  if(ok) await syncLineup();
+}
+
+function run(){
+  const valid = roster.filter(d=>d.name && d.name.trim() && isFinite(d.rating));
+  if(valid.length<2){ setStatus("Add at least 2 drivers with a name and rating."); return; }
+  const N = valid.length;
+  const sims = clamp(parseInt($("sims").value)||20000, 1000, 500000);
+  const w = {
+    wR: Math.max(0, parseFloat($("wrating").value)||0),
+    wS: Math.max(0, parseFloat($("wstart").value)||0),
+    wT: Math.max(0, parseFloat($("wtrack").value)||0)
+  };
+  if(w.wR+w.wS+w.wT<=0) w.wR=1;
+  const chaos = clamp(parseFloat($("chaos").value)||5, 1, 10);
+  const tname = $("track").value;
+  const baseSpread = TRACK_SPREAD[trackType(tname)] || 9;
+  // Randomness slider scales spread around the track baseline (5 = neutral)
+  const spread = baseSpread * (0.6 + 0.12*chaos);
+
+  const power = valid.map(d=>computePower(d, N, w, tname));
+  const logS = power.map(p=>p/spread);
+
+  const winC = new Array(N).fill(0);
+  const t5C  = new Array(N).fill(0);
+  const t10C = new Array(N).fill(0);
+  const sumPos = new Array(N).fill(0);
+
+  $("run").disabled=true;
+  setStatus(`Simulating ${sims.toLocaleString()} races over ${N} drivers…`);
+  $("prog").style.width="0%";
+
+  // Defer the heavy loop one tick so the "Simulating…" status can paint.
+  setTimeout(()=>{
+    const order = new Array(N);
+    for(let s=0; s<sims; s++){
+      for(let i=0;i<N;i++){
+        // Gumbel(0,1) noise: -log(-log(U))
+        const u = Math.random();
+        order[i] = { i, score: logS[i] - Math.log(-Math.log(u + 1e-12)) };
+      }
+      order.sort((a,b)=>b.score-a.score);
+      for(let pos=0; pos<N; pos++){
+        const di = order[pos].i;
+        const finish = pos+1;
+        sumPos[di]+=finish;
+        if(finish===1) winC[di]++;
+        if(finish<=5) t5C[di]++;
+        if(finish<=10) t10C[di]++;
+      }
+    }
+    $("prog").style.width = "100%";
+
+    results = valid.map((d,i)=>({
+      name:d.name, start:d.start, power:power[i],
+      win:winC[i]/sims, t5:t5C[i]/sims, t10:t10C[i]/sims,
+      avg:sumPos[i]/sims
+    }));
+    sortKey="win"; sortDir=-1;
+    renderOut();
+    setStatus(`Done — ${sims.toLocaleString()} simulated races. Win sums to ${(results.reduce((a,r)=>a+r.win,0)*100).toFixed(0)}%. Edit ratings/starts and re-run anytime.`);
+    $("run").disabled=false;
+  }, 0);
+}
+
+let sortKey="win", sortDir=-1;
+function renderOut(){
+  const tb=$("orows"); tb.innerHTML="";
+  if(!results.length) return;
+  const rows=[...results];
+  rows.sort((a,b)=>{
+    let av,bv;
+    switch(sortKey){
+      case "name": av=a.name; bv=b.name; return av<bv?-sortDir:av>bv?sortDir:0;
+      case "start": av=a.start==null?999:a.start; bv=b.start==null?999:b.start; break;
+      case "avg": av=a.avg; bv=b.avg; break;
+      default: av=a[sortKey]; bv=b[sortKey];
+    }
+    return (av-bv)*sortDir;
+  });
+  const maxWin=Math.max(...results.map(r=>r.win),0.0001);
+  for(const r of rows){
+    const tr=document.createElement("tr");
+    tr.innerHTML=`
+      <td class="num">${r.start==null?'—':r.start}</td>
+      <td>${r.name}</td>
+      <td class="num">${r.power.toFixed(1)}</td>
+      <td class="num barcell"><div class="fill" style="width:${100*r.win/maxWin}%"></div><span class="pct win">${(r.win*100).toFixed(1)}%</span></td>
+      <td class="num pct">${(r.t5*100).toFixed(1)}%</td>
+      <td class="num pct">${(r.t10*100).toFixed(1)}%</td>
+      <td class="num">${r.avg.toFixed(1)}</td>`;
+    tb.appendChild(tr);
+  }
+}
+
+function setStatus(t){ $("status").innerHTML=t; }
+
+document.querySelectorAll("#out th[data-k]").forEach(th=>{
+  th.addEventListener("click",()=>{ const k=th.dataset.k;
+    if(sortKey===k) sortDir*=-1; else { sortKey=k; sortDir=(k==="name"||k==="start"||k==="avg")?1:-1; }
+    renderOut(); });
+});
+
+$("run").addEventListener("click",run);
+$("syncRatings").addEventListener("click",syncRatings);
+$("syncLineup").addEventListener("click",syncLineup);
+$("add").addEventListener("click",()=>{ roster.push({name:"New Driver", rating:70, start:null}); renderEdit(); });
+$("reset").addEventListener("click",()=>{ if(confirm("Reset to the default Cup roster? Your edits will be lost.")) loadDefault(); });
+$("ratingStart").addEventListener("click",()=>{
+  const ranked=[...roster].sort((a,b)=>(b.rating||0)-(a.rating||0));
+  ranked.forEach((d,i)=>d.start=i+1);
+  renderEdit();
+});
+$("ratingFromCareer").addEventListener("click",ratingFromCareer);
+$("clearCareer").addEventListener("click",()=>{ if(confirm("Clear all saved career stats?")){ careerData={}; saveCareer(); renderCareer(); setStatus("Career stats cleared."); }});
+$("clearTrk").addEventListener("click",()=>{ if(confirm("Clear saved track history for ALL tracks?")){ trackData={}; saveTrackData(); renderEdit(); setStatus("Track history cleared for all tracks."); }});
+$("track").addEventListener("change",()=>{
+  // nudge the randomness slider toward the track's character
+  const def={intermediate:4, short:5, road:5, superspeedway:8}[trackType($("track").value)];
+  if(def) $("chaos").value=def;
+  renderEdit(); // repopulate the Trk fin column with this track's saved history
+});
+
+populateTracks();
+loadTrackData();
+loadCareer();
+loadDefault();
+autoSync();
+</script>
+</body>
+</html>
